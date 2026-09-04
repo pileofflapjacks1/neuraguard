@@ -30,6 +30,7 @@ North star: *Beach finds tools · Shell keeps you in control · Bridge shares in
 | State estimates | Load, focus, fatigue, agency, anomaly (EMA hysteresis), toy biometric match |
 | Drift adaptation (0.2) | Slow baseline EMA when stable; freezes on high anomaly |
 | **Privacy airlock (0.3)** | Sealed / public-only / unlocked; fail-closed private classes; export redaction; audit |
+| **Commit gate (0.4)** | Samples are draft until explicit Commit; only committed may leave export / suite_bus |
 | Policy engine | Throttle bandwidth, low-effort mode, micro-breaks, pause sensitive |
 | Export | Session log → JSON / CSV |
 | Adapter stub | Neurabridge-shaped intention contract (soft, optional) |

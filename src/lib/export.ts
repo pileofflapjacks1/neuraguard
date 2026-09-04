@@ -1,5 +1,5 @@
 /**
- * Session log export — JSON / CSV with privacy airlock redaction.
+ * Session log export — JSON / CSV with privacy airlock redaction + commit gate.
  */
 
 import type {
@@ -7,6 +7,7 @@ import type {
   IntentionSample,
   PolicyAction,
   PrivacySettings,
+  PublicationState,
   SessionLogEntry,
 } from "@/lib/types";
 import { downloadBlob } from "@/lib/utils";
@@ -25,11 +26,12 @@ export interface ExportBundle {
   states: CognitiveState[];
   policies: PolicyAction[];
   log: SessionLogEntry[];
+  /** Only committed samples — drafts never leave via export */
   samples?: IntentionSample[];
 }
 
 const DISCLAIMER =
-  "NeuraGuard research simulation only. Not a medical device. Not implant software. Not affiliated with Neuralink. Privacy airlock is computer-side intention-class containment — not implant encryption.";
+  "NeuraGuard research simulation only. Not a medical device. Not implant software. Not affiliated with Neuralink. Privacy airlock + commit gate are computer-side intention-class containment — not implant encryption.";
 
 export function buildExportBundle(
   states: CognitiveState[],
@@ -50,8 +52,11 @@ export function buildExportBundle(
   let safeSamples: IntentionSample[] | undefined;
   if (samples && privacy) {
     safeSamples = samples
+      .filter((s) => s.publication === "committed")
       .map((s) => redactSampleForExport(s, privacy))
       .filter((s): s is IntentionSample => s != null);
+  } else if (samples) {
+    safeSamples = samples.filter((s) => s.publication === "committed");
   }
 
   return {
@@ -66,10 +71,15 @@ export function buildExportBundle(
   };
 }
 
+/**
+ * Export sink check. Pass publication for authorship gate.
+ * Draft/suggested → blocked. Committed still subject to sealed airlock.
+ */
 export function canExport(
   privacy: PrivacySettings,
+  publication: PublicationState = "committed",
 ): { allow: boolean; reason: string } {
-  return sinkAllowed("export", privacy);
+  return sinkAllowed("export", privacy, publication);
 }
 
 export function exportJson(bundle: ExportBundle): void {
@@ -88,6 +98,28 @@ export function exportCsv(bundle: ExportBundle): void {
         `${s.t},${s.cognitiveLoad.toFixed(2)},${s.focus.toFixed(2)},${s.fatigue.toFixed(2)},${s.agency.toFixed(2)},${s.anomalyScore.toFixed(2)},${s.biometricMatch.toFixed(2)}`,
     )
     .join("\n");
-  const blob = new Blob([header + rows], { type: "text/csv" });
-  downloadBlob(`neuraguard-states-${Date.now()}.csv`, blob);
+
+  let authorship = "\n\nsampleId,t,intentClass,confidence,publication,committedAt,commitSource\n";
+  if (bundle.samples?.length) {
+    authorship += bundle.samples
+      .map(
+        (s) =>
+          `${s.id},${s.t},${s.intentClass},${s.confidence.toFixed(3)},${s.publication},${s.committedAt ?? ""},${s.commitSource ?? ""}`,
+      )
+      .join("\n");
+  }
+
+  const logHeader =
+    "\n\nlog_t,kind,publication,sinkDecision,intentClass,confidence,message\n";
+  const logRows = bundle.log
+    .map(
+      (e) =>
+        `${e.t},${e.kind},${e.publication ?? ""},${e.sinkDecision ?? ""},${e.intentClass ?? ""},${e.confidence ?? ""},"${(e.message ?? "").replace(/"/g, "'")}"`,
+    )
+    .join("\n");
+
+  const blob = new Blob([header + rows + authorship + logHeader + logRows], {
+    type: "text/csv",
+  });
+  downloadBlob(`neuraguard-session-${Date.now()}.csv`, blob);
 }

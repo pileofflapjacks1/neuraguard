@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — 2026-08-09
+
+### Commit gate + authorship log
+
+- Every intention sample is tagged `publication: draft | suggested | committed` (default **draft**)
+- Private / sealed / low-confidence samples **cannot** commit — fail closed
+- Only **committed** samples may leave `suite_bus` / `external_ws` / `export`
+- Store actions: `commitDraft` / `discardDraft` (explicit confirm only — no auto-commit)
+- Session log entries carry `publication` + `sinkDecision`; `/history` filter All|Draft|Committed|Blocked
+- Neurabridge stub: `forwardCommittedSample()` drops non-committed
+- UI: DRAFT/COMMITTED/BLOCKED badge + Commit / Discard on stream controls
+
 ## 0.3.0 — 2026-08-09
 
 ### Privacy Airlock (MindGuard privacy pack)

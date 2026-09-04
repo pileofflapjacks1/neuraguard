@@ -1,6 +1,6 @@
 # Neurabridge-compatible intention adapter
 
-NeuraGuard MVP includes a **stub** only (`src/lib/adapter/neurabridge-stub.ts`). Soft integration preferred.
+NeuraGuard includes a **stub** only (`src/lib/adapter/neurabridge-stub.ts`). Soft integration preferred.
 
 ## Suite intent events → IntentionSample
 
@@ -11,16 +11,18 @@ NeuraGuard MVP includes a **stub** only (`src/lib/adapter/neurabridge-stub.ts`).
 | `switch_binary` | active → select / clickProb |
 | `synthetic` | system marker |
 
-## WebSocket (optional)
+Inbound samples are tagged `publication: "draft"` via `withDraftPublication()`.
 
-Connect mock WS source to a local Neurabridge or custom server. Frames may be suite events or full `IntentionSample` JSON.
+## Commit gate (outbound, fail closed)
 
-Outbound policy hints (future):
+Only **`publication === "committed"`** may leave Guard toward suite_bus / external WS.
 
-```json
-{ "type": "policy", "action": "throttle_bandwidth", "factor": 0.4, "t": 1710000000000 }
-```
+Use `forwardCommittedSample(sample)` — returns `null` for draft/suggested.
+
+Committed payload includes: `publication`, `committedAt`, `commitSource` (`explicit_confirm` | `unlock_ceremony` | `none`).
+
+Private / sealed / low-confidence samples stay draft and never forward until an explicit Commit (and airlock allow).
 
 ## Contract stability
 
-Prefer shared suite vocabulary names. Do not invent implant-specific fields in the public adapter surface.
+Prefer shared suite vocabulary names. Do not invent implant-specific fields. Computer-side simulation only.

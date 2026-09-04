@@ -7,10 +7,12 @@
  * Suite intent vocabulary (preferred):
  *   velocity_2d | class_label | switch_binary | synthetic
  *
- * NeuraGuard extends this with optional privacy-aware IntentionSample fields.
+ * NeuraGuard extends this with privacy-aware IntentionSample fields +
+ * publication authorship gate (0.4+): only publication==="committed" forwards.
  */
 
 import type { IntentionSample } from "@/lib/types";
+import { withDraftPublication } from "@/lib/utils";
 
 /** Suite-style intent event (from NeuralBridge / NeuraShell). */
 export type SuiteIntentEvent =
@@ -26,12 +28,12 @@ export interface IntentionAdapter {
   stop(): void;
 }
 
-/** Map suite events → NeuraGuard IntentionSample. */
+/** Map suite events → NeuraGuard IntentionSample (always draft until commit). */
 export function suiteEventToSample(ev: SuiteIntentEvent): IntentionSample {
   const t = "t" in ev ? ev.t : Date.now();
   switch (ev.type) {
     case "velocity_2d":
-      return {
+      return withDraftPublication({
         t,
         vx: ev.vx,
         vy: ev.vy,
@@ -39,9 +41,9 @@ export function suiteEventToSample(ev: SuiteIntentEvent): IntentionSample {
         intentClass: "pointer",
         confidence: 0.85,
         meta: { adapter: "neurabridge", suite: "velocity_2d" },
-      };
+      });
     case "class_label":
-      return {
+      return withDraftPublication({
         t,
         vx: 0,
         vy: 0,
@@ -49,9 +51,9 @@ export function suiteEventToSample(ev: SuiteIntentEvent): IntentionSample {
         intentClass: labelToClass(ev.label),
         confidence: ev.confidence,
         meta: { adapter: "neurabridge", suite: "class_label", label: ev.label },
-      };
+      });
     case "switch_binary":
-      return {
+      return withDraftPublication({
         t,
         vx: 0,
         vy: 0,
@@ -63,9 +65,9 @@ export function suiteEventToSample(ev: SuiteIntentEvent): IntentionSample {
           suite: "switch_binary",
           index: ev.index,
         },
-      };
+      });
     case "synthetic":
-      return {
+      return withDraftPublication({
         t,
         vx: 0,
         vy: 0,
@@ -73,7 +75,7 @@ export function suiteEventToSample(ev: SuiteIntentEvent): IntentionSample {
         intentClass: "system",
         confidence: 1,
         meta: { adapter: "neurabridge", suite: "synthetic", name: ev.name },
-      };
+      });
   }
 }
 
@@ -90,6 +92,27 @@ function labelToClass(label: string): IntentionSample["intentClass"] {
 }
 
 /**
+ * Fail-closed forward: only committed samples leave Guard toward suite_bus.
+ * Draft / suggested / missing publication → null (do not forward).
+ */
+export function forwardCommittedSample(
+  sample: IntentionSample,
+): IntentionSample | null {
+  if (sample.publication !== "committed") {
+    return null;
+  }
+  return {
+    ...sample,
+    meta: {
+      ...sample.meta,
+      adapter: "neurabridge",
+      publication: sample.publication,
+      forwardedAt: Date.now(),
+    },
+  };
+}
+
+/**
  * Stub adapter: no-op start/stop with documented contract.
  * Wire to BroadcastChannel / WS in a future soft-integration pass.
  */
@@ -97,7 +120,7 @@ export function createNeurabridgeStubAdapter(): IntentionAdapter {
   return {
     id: "neurabridge-stub",
     description:
-      "Placeholder for Neurabridge WS / BroadcastChannel. Map SuiteIntentEvent → IntentionSample via suiteEventToSample().",
+      "Placeholder for Neurabridge WS / BroadcastChannel. Only publication===committed forwards via forwardCommittedSample().",
     start() {
       /* no-op in MVP — synthetic path owns live demos */
     },
@@ -112,7 +135,10 @@ export const NEURABRIDGE_WS_CONTRACT = {
   inbound: [
     '{ "type": "velocity_2d", "vx": 0.1, "vy": -0.2, "t": 1710000000000 }',
     '{ "type": "class_label", "label": "click", "confidence": 0.9, "t": 1710000000000 }',
-    '{ "vx": 0.1, "vy": 0.2, "clickProb": 0.1, "intentClass": "pointer", "confidence": 0.8, "t": 1710000000000 }',
+    '{ "vx": 0.1, "vy": 0.2, "clickProb": 0.1, "intentClass": "pointer", "confidence": 0.8, "publication": "draft", "t": 1710000000000 }',
+  ],
+  outbound_committed_only: [
+    '{ "vx": 0.1, "vy": 0.2, "clickProb": 0.9, "intentClass": "click", "confidence": 0.9, "publication": "committed", "committedAt": 1710000000000, "commitSource": "explicit_confirm" }',
   ],
   outbound_policy_hint: [
     '{ "type": "policy", "action": "throttle_bandwidth", "factor": 0.4, "t": 1710000000000 }',

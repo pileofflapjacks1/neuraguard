@@ -1,7 +1,22 @@
 /** Small pure helpers — no medical claims, pure math. */
 
+import type { IntentionSample, PublicationState } from "@/lib/types";
+
 export function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
+}
+
+/** Assign id + default draft publication if missing (fail closed). */
+export function withDraftPublication(
+  sample: Omit<IntentionSample, "id" | "publication"> &
+    Partial<Pick<IntentionSample, "id" | "publication" | "committedAt" | "commitSource">>,
+): IntentionSample {
+  return {
+    ...sample,
+    id: sample.id ?? `s-${sample.t}-${Math.random().toString(36).slice(2, 9)}`,
+    publication: (sample.publication as PublicationState | undefined) ?? "draft",
+    commitSource: sample.commitSource ?? "none",
+  };
 }
 
 export function lerp(a: number, b: number, t: number): number {

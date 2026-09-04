@@ -1,6 +1,6 @@
 # NeuraGuard
 
-**MVP 0.3.0** — continuous **neural-state firewall** with a **privacy airlock** (fail-closed private intention classes), fatigue manager, and online baseline drift adaptation.
+**MVP 0.4.0** — continuous **neural-state firewall** with a **privacy airlock** and **commit / authorship gate** (draft → committed; only committed leaves outbound sinks).
 
 Also known in research notes as **MindGuard**.
 
@@ -10,8 +10,10 @@ Simulator-first. **Not** implant software. **Not** a Neuralink product. **Not** 
 Intention stream (synthetic / CSV / mock WS)
   → Feature extractor
   → State estimator (load · focus · fatigue · agency)
-  → Policy engine (throttle · breaks · privacy · lock)
-  → Action dispatcher (gated stream + UI)
+  → Privacy airlock (sealed / public_only / unlocked)
+  → Commit gate (draft → committed; outbound sinks need committed)
+  → Policy engine (throttle · breaks · lock)
+  → Action dispatcher (gated local UI + optional suite forward)
 ```
 
 | Doc | |

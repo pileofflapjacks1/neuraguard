@@ -9,8 +9,11 @@
 import type {
   IntentClass,
   IntentionSample,
+  PolicyThresholds,
   PrivacySettings,
+  PublicationState,
   SessionLogEntry,
+  SinkDecision,
 } from "@/lib/types";
 
 /** Airlock modes — sealed is default-deny for private + untrusted sinks. */
@@ -126,8 +129,21 @@ export function decideAirlock(
 export function sinkAllowed(
   sink: PrivacySink,
   privacy: PrivacySettings,
+  publication?: PublicationState,
 ): { allow: boolean; reason: string } {
   const mode = resolvePrivacyMode(privacy);
+
+  // Commit gate: outbound authorship sinks require committed publication
+  if (
+    (sink === "export" || sink === "suite_bus" || sink === "external_ws") &&
+    publication != null &&
+    publication !== "committed"
+  ) {
+    return {
+      allow: false,
+      reason: `Commit gate — ${sink} blocked for publication="${publication}" (need committed)`,
+    };
+  }
 
   if (mode === "unlocked") {
     return { allow: true, reason: "Airlock unlocked — sink permitted (sim)" };
@@ -154,6 +170,140 @@ export function sinkAllowed(
     };
   }
   return { allow: true, reason: "Public-only — trusted local sink" };
+}
+
+export interface PublicationDecision {
+  /** Forced publication for this sample (always draft until explicit commit) */
+  publication: PublicationState;
+  /** Whether this sample is eligible to be committed later */
+  canCommit: boolean;
+  /** Whether suite_bus / external_ws / export may receive this sample now */
+  allowOutboundSink: boolean;
+  reason: string;
+  isPrivate: boolean;
+}
+
+/**
+ * Authorship / commit gate (0.4+).
+ * Fail closed: private, sealed/public_only, session lock, or low confidence → stay draft.
+ * Even eligible samples start as draft until explicit commitDraft().
+ */
+export function decidePublication(
+  sample: Pick<IntentionSample, "intentClass" | "confidence" | "publication">,
+  privacy: PrivacySettings,
+  sessionLocked: boolean,
+  thresholds: Pick<PolicyThresholds, "minCommitConfidence">,
+): PublicationDecision {
+  const mode = resolvePrivacyMode(privacy);
+  const isPrivate = isPrivateClass(sample.intentClass, privacy.privateClasses);
+  const lowConf = sample.confidence < thresholds.minCommitConfidence;
+
+  // Already committed — outbound ok only if still airlock-eligible
+  if (sample.publication === "committed") {
+    if (sessionLocked || (isPrivate && mode !== "unlocked")) {
+      return {
+        publication: "committed",
+        canCommit: false,
+        allowOutboundSink: false,
+        reason:
+          "Previously committed but airlock/session now blocks outbound sinks",
+        isPrivate,
+      };
+    }
+    return {
+      publication: "committed",
+      canCommit: false,
+      allowOutboundSink: true,
+      reason: "Committed — outbound sinks permitted (sim)",
+      isPrivate,
+    };
+  }
+
+  if (sessionLocked) {
+    return {
+      publication: "draft",
+      canCommit: false,
+      allowOutboundSink: false,
+      reason: "Session locked — stay draft, no outbound",
+      isPrivate,
+    };
+  }
+
+  if (isPrivate && mode !== "unlocked") {
+    return {
+      publication: "draft",
+      canCommit: false,
+      allowOutboundSink: false,
+      reason: `Private class while ${mode} — must stay draft (fail-closed)`,
+      isPrivate: true,
+    };
+  }
+
+  if (mode !== "unlocked" && isPrivate) {
+    return {
+      publication: "draft",
+      canCommit: false,
+      allowOutboundSink: false,
+      reason: "Private class requires unlocked airlock to commit",
+      isPrivate: true,
+    };
+  }
+
+  if (lowConf) {
+    return {
+      publication: sample.publication === "suggested" ? "suggested" : "draft",
+      canCommit: false,
+      allowOutboundSink: false,
+      reason: `Confidence ${sample.confidence.toFixed(2)} < minCommitConfidence ${thresholds.minCommitConfidence} — stay draft`,
+      isPrivate,
+    };
+  }
+
+  // Public (or unlocked private), high enough confidence — still draft until commit
+  return {
+    publication: sample.publication === "suggested" ? "suggested" : "draft",
+    canCommit: true,
+    allowOutboundSink: false,
+    reason: "Eligible draft — explicit commit required before outbound sinks",
+    isPrivate,
+  };
+}
+
+/** Combined airlock + commit gate for a specific sink. */
+export function canSendToSink(
+  sample: IntentionSample,
+  sink: PrivacySink,
+  privacy: PrivacySettings,
+  sessionLocked: boolean,
+  thresholds: Pick<PolicyThresholds, "minCommitConfidence">,
+): { allow: boolean; reason: string; sinkDecision: SinkDecision } {
+  // Local UI may observe drafts (labels still redacted by airlock UI rules).
+  if (sink === "local_ui") {
+    return {
+      allow: true,
+      reason: "local_ui may observe drafts",
+      sinkDecision: "local_ui",
+    };
+  }
+
+  const pub = decidePublication(sample, privacy, sessionLocked, thresholds);
+  if (sample.publication !== "committed" || !pub.allowOutboundSink) {
+    return {
+      allow: false,
+      reason:
+        sample.publication !== "committed"
+          ? `Commit gate — ${sink} blocked for publication="${sample.publication}"`
+          : pub.reason,
+      sinkDecision: "blocked",
+    };
+  }
+
+  const sinkCheck = sinkAllowed(sink, privacy, sample.publication);
+  return {
+    allow: sinkCheck.allow,
+    reason: sinkCheck.reason,
+    sinkDecision: sinkCheck.allow ? (sink as SinkDecision) : "blocked",
+  };
 }
 
 /** Redact private classes from log messages / structured data for export. */
@@ -198,6 +348,8 @@ export function redactSampleForExport(
       vy: 0,
       clickProb: 0,
       confidence: 0,
+      // keep publication for authorship honesty in exports
+      publication: sample.publication,
       meta: {
         ...sample.meta,
         redacted: true,

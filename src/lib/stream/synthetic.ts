@@ -7,6 +7,7 @@
  */
 
 import type { IntentClass, IntentionSample, SimulatorInjection } from "@/lib/types";
+import { withDraftPublication } from "@/lib/utils";
 
 export interface SyntheticConfig {
   hz: number;
@@ -122,7 +123,7 @@ export class SyntheticStream {
     confidence = Math.max(0.05, Math.min(0.99, confidence));
     clickProb = Math.max(0, Math.min(1, clickProb));
 
-    const sample: IntentionSample = {
+    const sample = withDraftPublication({
       t: now,
       vx,
       vy,
@@ -130,7 +131,7 @@ export class SyntheticStream {
       intentClass,
       confidence,
       meta: { source: "synthetic", injection: this.injection },
-    };
+    });
     this.last = sample;
     return sample;
   }

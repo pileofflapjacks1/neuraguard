@@ -34,6 +34,9 @@ export function StreamControls() {
   const lastSample = useGuardStore((s) => s.lastSample);
   const lastGated = useGuardStore((s) => s.lastGatedSample);
   const bandwidth = useGuardStore((s) => s.bandwidth);
+  const lastPublication = useGuardStore((s) => s.lastPublication);
+  const lastCommitEligible = useGuardStore((s) => s.lastCommitEligible);
+  const lastPublicationReason = useGuardStore((s) => s.lastPublicationReason);
 
   const start = useGuardStore((s) => s.start);
   const stop = useGuardStore((s) => s.stop);
@@ -43,6 +46,8 @@ export function StreamControls() {
   const setHz = useGuardStore((s) => s.setHz);
   const setWsUrl = useGuardStore((s) => s.setWsUrl);
   const loadCsvText = useGuardStore((s) => s.loadCsvText);
+  const commitDraft = useGuardStore((s) => s.commitDraft);
+  const discardDraft = useGuardStore((s) => s.discardDraft);
 
   async function loadSampleCsv() {
     const res = await fetch("/samples/synthetic-session.csv");
@@ -72,6 +77,41 @@ export function StreamControls() {
             Reset session
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-950/20 p-3">
+        <span className="text-xs font-semibold uppercase tracking-wide text-amber-100">
+          Authorship gate
+        </span>
+        <span className="font-mono text-xs text-amber-200/90">
+          {lastPublication.toUpperCase()}
+          {lastSample ? ` · ${lastSample.intentClass}` : ""}
+        </span>
+        <button
+          type="button"
+          className="guard-btn guard-btn-primary text-sm"
+          disabled={!lastCommitEligible || !lastSample}
+          onClick={() => commitDraft()}
+          title={
+            lastPublicationReason ??
+            "Explicit commit required before suite_bus / export"
+          }
+        >
+          Commit
+        </button>
+        <button
+          type="button"
+          className="guard-btn guard-btn-secondary text-sm"
+          disabled={!lastSample || lastSample.publication === "committed"}
+          onClick={() => discardDraft()}
+        >
+          Discard draft
+        </button>
+        <span className="text-xs text-guard-muted">
+          Only <strong className="text-guard-fg">committed</strong> samples may
+          leave via export / suite bus. Private + sealed stay draft (fail
+          closed). No auto-commit.
+        </span>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">

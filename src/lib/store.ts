@@ -14,6 +14,7 @@ import type {
   PolicyAction,
   PolicyThresholds,
   PrivacySettings,
+  PublicationState,
   SessionLogEntry,
   SimulatorInjection,
   StreamFeatures,
@@ -44,12 +45,15 @@ import { MockIntentionSocket } from "@/lib/stream/mock-ws";
 import {
   DEFAULT_AUDIT,
   decideAirlock,
+  decidePublication,
   recordBlock,
   recordExportRedaction,
   recordSinkBlock,
   type PrivacyAudit,
   type PrivacyMode,
 } from "@/lib/privacy/airlock";
+import { forwardCommittedSample } from "@/lib/adapter/neurabridge-stub";
+import { withDraftPublication } from "@/lib/utils";
 
 const MAX_SAMPLES = 600; // ~30s at 20Hz kept for features; charts use state history
 const MAX_STATE_HISTORY = 600; // ~10 min at 1Hz tick; we tick at 10–20Hz so ~30–60s dense; we'll downsample store pushes
@@ -69,6 +73,12 @@ export interface GuardStore {
   /** Display-safe class label (may be REDACTED when sealed) */
   lastDisplayClass: string | null;
   lastAirlockReason: string | null;
+  /** Latest authorship status for badge: draft | suggested | committed | blocked */
+  lastPublication: PublicationState | "blocked";
+  lastPublicationReason: string | null;
+  lastCommitEligible: boolean;
+  /** Last sample forwarded to suite stub (committed only) */
+  lastForwardedSample: IntentionSample | null;
   features: StreamFeatures | null;
   state: CognitiveState;
   bandwidth: BandwidthState;
@@ -78,6 +88,8 @@ export interface GuardStore {
   // history
   stateHistory: CognitiveState[];
   log: SessionLogEntry[];
+  /** Committed samples retained for export / history */
+  committedSamples: IntentionSample[];
 
   // config
   thresholds: PolicyThresholds;
@@ -125,6 +137,9 @@ export interface GuardStore {
   ) => void;
   noteExportRedaction: () => void;
   noteSinkBlock: (reason: string) => void;
+  /** Explicit authorship commit — never auto-fires */
+  commitDraft: (id?: string) => boolean;
+  discardDraft: (id?: string) => boolean;
   pushLog: (entry: Omit<SessionLogEntry, "t"> & { t?: number }) => void;
   ingestSample: (sample: IntentionSample) => void;
 }
@@ -175,6 +190,10 @@ export const useGuardStore = create<GuardStore>((set, get) => {
     lastGatedSample: null,
     lastDisplayClass: null,
     lastAirlockReason: null,
+    lastPublication: "draft",
+    lastPublicationReason: null,
+    lastCommitEligible: false,
+    lastForwardedSample: null,
     features: null,
     state: initialCognitive(),
     bandwidth: initialBandwidth(),
@@ -182,6 +201,7 @@ export const useGuardStore = create<GuardStore>((set, get) => {
     privacyAudit: { ...DEFAULT_AUDIT },
 
     stateHistory: [],
+    committedSamples: [],
     log: [
       {
         t: Date.now(),
@@ -223,12 +243,24 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         kind: entry.kind,
         message: entry.message,
         data: entry.data,
+        publication: entry.publication,
+        sinkDecision: entry.sinkDecision,
+        intentClass: entry.intentClass,
+        confidence: entry.confidence,
+        sampleId: entry.sampleId,
       };
       set((s) => ({ log: [full, ...s.log].slice(0, MAX_LOG) }));
     },
 
-    ingestSample: (sample) => {
+    ingestSample: (raw) => {
       const s = get();
+      // Fail closed: every inbound sample is a draft until explicit commit
+      const sample = withDraftPublication({
+        ...raw,
+        publication: "draft",
+        commitSource: "none",
+        committedAt: undefined,
+      });
       const samples = [...s._samples, sample].slice(-MAX_SAMPLES);
       const features = extractFeatures(samples, sample.t);
       const { state, internal } = estimateState(
@@ -239,6 +271,8 @@ export const useGuardStore = create<GuardStore>((set, get) => {
       );
 
       const authLocked = s.auth.locked;
+      const sessionLocked =
+        s._policy.sessionLocked || authLocked;
       const policyResult = evaluatePolicies(
         state,
         s.thresholds,
@@ -252,6 +286,12 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         sample,
         s.privacy,
         policyResult.engine.sessionLocked || s.auth.locked,
+      );
+      const pub = decidePublication(
+        sample,
+        s.privacy,
+        sessionLocked || policyResult.engine.sessionLocked,
+        s.thresholds,
       );
       const allowed =
         airlock.allow && policyResult.allowClass(sample.intentClass);
@@ -272,18 +312,28 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         );
       }
 
+      // Local UI gated preview — drafts may show when airlock allows class
       const gated: IntentionSample | null = allowed
         ? {
             ...sample,
             ...throttled,
+            publication: "draft",
             meta: {
               ...sample.meta,
               gated: true,
               bandwidth: policyResult.bandwidth.factor,
               airlock: "pass",
+              publication: "draft",
             },
           }
         : null;
+
+      const lastPublication: PublicationState | "blocked" = !airlock.allow
+        ? "blocked"
+        : pub.publication;
+      const lastPublicationReason = !airlock.allow
+        ? airlock.reason
+        : pub.reason;
 
       // Log new policy actions (dedupe spam: only when type set changes)
       const prevTypes = new Set(s.recentActions.slice(0, 5).map((a) => a.type));
@@ -301,11 +351,13 @@ export const useGuardStore = create<GuardStore>((set, get) => {
             message: `${a.type}: ${a.reason}`,
             data: { severity: a.severity },
             t: a.t,
+            publication: "draft",
+            sinkDecision: "blocked",
           });
         }
       }
 
-      // Sparse privacy block log (every ~20 private blocks)
+      // Sparse privacy / authorship block log (every ~20 private blocks)
       if (
         !airlock.allow &&
         airlock.isPrivate &&
@@ -315,6 +367,11 @@ export const useGuardStore = create<GuardStore>((set, get) => {
           kind: "privacy",
           message: airlock.reason,
           t: sample.t,
+          publication: "draft",
+          sinkDecision: "blocked",
+          intentClass: sample.intentClass,
+          confidence: sample.confidence,
+          sampleId: sample.id,
           data: {
             almostLeaked: privacyAudit.almostLeaked,
             mode: policyResult.bandwidth.privacyMode,
@@ -334,6 +391,8 @@ export const useGuardStore = create<GuardStore>((set, get) => {
           kind: "auth",
           message: "Session auto-locked — biometric match dropped (simulated).",
           t: state.t,
+          publication: "draft",
+          sinkDecision: "blocked",
         });
       }
 
@@ -350,6 +409,9 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         lastGatedSample: gated,
         lastDisplayClass: airlock.displayClass,
         lastAirlockReason: airlock.allow ? null : airlock.reason,
+        lastPublication,
+        lastPublicationReason,
+        lastCommitEligible: pub.canCommit && airlock.allow,
         features,
         state,
         bandwidth: policyResult.bandwidth,
@@ -487,12 +549,17 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         lastGatedSample: null,
         lastDisplayClass: null,
         lastAirlockReason: null,
+        lastPublication: "draft",
+        lastPublicationReason: null,
+        lastCommitEligible: false,
+        lastForwardedSample: null,
         features: null,
         state: initialCognitive(),
         bandwidth: initialBandwidth(),
         recentActions: [],
         privacyAudit: { ...DEFAULT_AUDIT },
         stateHistory: [],
+        committedSamples: [],
         _samples: [],
         _estimator: estFresh.state,
         _estConfig: estFresh.config,
@@ -770,7 +837,137 @@ export const useGuardStore = create<GuardStore>((set, get) => {
       set((s) => ({
         privacyAudit: recordSinkBlock(s.privacyAudit, reason),
       }));
-      get().pushLog({ kind: "privacy", message: reason });
+      get().pushLog({
+        kind: "privacy",
+        message: reason,
+        publication: "draft",
+        sinkDecision: "blocked",
+      });
+    },
+
+    commitDraft: (id) => {
+      const s = get();
+      const sessionLocked = s.auth.locked || s._policy.sessionLocked;
+      const targetId = id ?? s.lastSample?.id;
+      if (!targetId) {
+        get().pushLog({
+          kind: "commit",
+          message: "Commit failed — no draft sample selected.",
+          publication: "draft",
+          sinkDecision: "blocked",
+        });
+        return false;
+      }
+      const idx = s._samples.findIndex((x) => x.id === targetId);
+      const sample = idx >= 0 ? s._samples[idx] : s.lastSample;
+      if (!sample || sample.id !== targetId) {
+        get().pushLog({
+          kind: "commit",
+          message: "Commit failed — draft not found.",
+          publication: "draft",
+          sinkDecision: "blocked",
+          sampleId: targetId,
+        });
+        return false;
+      }
+
+      const airlock = decideAirlock(sample, s.privacy, sessionLocked);
+      const pub = decidePublication(
+        sample,
+        s.privacy,
+        sessionLocked,
+        s.thresholds,
+      );
+      if (!airlock.allow || !pub.canCommit) {
+        get().pushLog({
+          kind: "commit",
+          message: `Commit refused — ${!airlock.allow ? airlock.reason : pub.reason}`,
+          publication: "draft",
+          sinkDecision: "blocked",
+          intentClass: sample.intentClass,
+          confidence: sample.confidence,
+          sampleId: sample.id,
+        });
+        set({
+          lastPublication: "blocked",
+          lastPublicationReason: !airlock.allow ? airlock.reason : pub.reason,
+          lastCommitEligible: false,
+        });
+        return false;
+      }
+
+      const committed: IntentionSample = {
+        ...sample,
+        publication: "committed",
+        committedAt: Date.now(),
+        commitSource: "explicit_confirm",
+      };
+      const samples = [...s._samples];
+      if (idx >= 0) samples[idx] = committed;
+      const forwarded = forwardCommittedSample(committed);
+      set({
+        _samples: samples,
+        lastSample: committed,
+        lastGatedSample: {
+          ...committed,
+          meta: { ...committed.meta, gated: true, publication: "committed" },
+        },
+        lastPublication: "committed",
+        lastPublicationReason: "Explicit commit — outbound sinks may receive",
+        lastCommitEligible: false,
+        lastForwardedSample: forwarded,
+        committedSamples: [...s.committedSamples, committed].slice(-200),
+      });
+      get().pushLog({
+        kind: "commit",
+        message: `Committed ${committed.intentClass} (conf=${committed.confidence.toFixed(2)})`,
+        publication: "committed",
+        sinkDecision: "suite_bus",
+        intentClass: committed.intentClass,
+        confidence: committed.confidence,
+        sampleId: committed.id,
+        data: { commitSource: "explicit_confirm" },
+      });
+      get().pushLog({
+        kind: "authorship",
+        message: forwarded
+          ? "Forwarded committed sample to suite stub (sim)."
+          : "Commit recorded; stub forward skipped.",
+        publication: "committed",
+        sinkDecision: forwarded ? "suite_bus" : "blocked",
+        sampleId: committed.id,
+        intentClass: committed.intentClass,
+        confidence: committed.confidence,
+      });
+      return true;
+    },
+
+    discardDraft: (id) => {
+      const s = get();
+      const targetId = id ?? s.lastSample?.id;
+      if (!targetId) return false;
+      const samples = s._samples.filter((x) => x.id !== targetId);
+      const last =
+        s.lastSample?.id === targetId
+          ? samples[samples.length - 1] ?? null
+          : s.lastSample;
+      set({
+        _samples: samples,
+        lastSample: last,
+        lastGatedSample:
+          s.lastGatedSample?.id === targetId ? null : s.lastGatedSample,
+        lastPublication: last?.publication ?? "draft",
+        lastPublicationReason: "Draft discarded",
+        lastCommitEligible: false,
+      });
+      get().pushLog({
+        kind: "authorship",
+        message: `Discarded draft ${targetId}`,
+        publication: "draft",
+        sinkDecision: "blocked",
+        sampleId: targetId,
+      });
+      return true;
     },
   };
 });

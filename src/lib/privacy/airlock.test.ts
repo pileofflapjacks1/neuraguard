@@ -9,11 +9,12 @@ import {
   DEFAULT_AUDIT,
 } from "./airlock";
 import { DEFAULT_PRIVACY, type IntentionSample, type PrivacySettings } from "@/lib/types";
+import { withDraftPublication } from "@/lib/utils";
 
 function sample(
   partial: Partial<IntentionSample> = {},
 ): IntentionSample {
-  return {
+  return withDraftPublication({
     t: Date.now(),
     vx: 0.2,
     vy: -0.1,
@@ -21,7 +22,7 @@ function sample(
     intentClass: "pointer",
     confidence: 0.8,
     ...partial,
-  };
+  });
 }
 
 function privacy(partial: Partial<PrivacySettings> = {}): PrivacySettings {

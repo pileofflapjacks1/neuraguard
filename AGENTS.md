@@ -6,7 +6,7 @@ You are working on **NeuraGuard only** unless the user asks to edit another suit
 
 Computer-side **continuous neural-state firewall** for high-bandwidth intention streams (MindGuard research name).
 
-**MVP:** 0.3.0 — live simulator, privacy airlock (sealed/public/unlocked), policy engine, drift adaptation, session export.
+**MVP:** 0.4.0 — live simulator, privacy airlock, commit/authorship gate (draft→committed), policy engine, drift adaptation, session export.
 
 Not implant software. Not medical. Not Neuralink-affiliated.  
 Not Binder (TCG). Not Shell (control plane). Not Beach (catalog). Not RoboBridge (robots).

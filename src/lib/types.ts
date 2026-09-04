@@ -16,8 +16,23 @@ export type IntentClass =
   | "inner_speech"
   | "private_thought";
 
+/** Outbound authorship / publication state (0.4+ commit gate). */
+export type PublicationState = "draft" | "suggested" | "committed";
+
+export type CommitSource = "explicit_confirm" | "unlock_ceremony" | "none";
+
+/** Sink decision recorded on authorship / privacy log entries. */
+export type SinkDecision =
+  | "blocked"
+  | "local_ui"
+  | "export"
+  | "suite_bus"
+  | "external_ws";
+
 /** Single sample from an intention stream (synthetic or mock WS/CSV). */
 export interface IntentionSample {
+  /** Stable id for commit/discard (assigned on ingest if missing) */
+  id: string;
   /** Unix ms timestamp */
   t: number;
   /** Velocity-like 2D intention components, typically in [-1, 1] */
@@ -28,6 +43,13 @@ export interface IntentionSample {
   intentClass: IntentClass;
   /** Decoder confidence proxy [0, 1] */
   confidence: number;
+  /**
+   * Authorship gate: draft by default. Only "committed" may leave
+   * suite_bus / external_ws / export sinks.
+   */
+  publication: PublicationState;
+  committedAt?: number;
+  commitSource?: CommitSource;
   /** Optional free-form metadata for research adapters */
   meta?: Record<string, number | string | boolean>;
 }
@@ -112,6 +134,11 @@ export interface PolicyThresholds {
   throttleFactor: number;
   /** Force-break duration (ms) */
   forceBreakMs: number;
+  /**
+   * Minimum sample confidence [0,1] required before a draft may be committed.
+   * Below this → stay draft (fail closed).
+   */
+  minCommitConfidence: number;
 }
 
 /**
@@ -165,9 +192,24 @@ export type SimulatorInjection =
 
 export interface SessionLogEntry {
   t: number;
-  kind: "state" | "policy" | "privacy" | "auth" | "stream" | "system";
+  kind:
+    | "state"
+    | "policy"
+    | "privacy"
+    | "auth"
+    | "stream"
+    | "system"
+    | "commit"
+    | "authorship";
   message: string;
   data?: Record<string, unknown>;
+  /** Authorship tag when relevant */
+  publication?: PublicationState;
+  /** Outbound sink decision for this event */
+  sinkDecision?: SinkDecision;
+  intentClass?: IntentClass;
+  confidence?: number;
+  sampleId?: string;
 }
 
 export interface BandwidthState {
@@ -192,6 +234,7 @@ export const DEFAULT_THRESHOLDS: PolicyThresholds = {
   biometricLock: 40,
   throttleFactor: 0.4,
   forceBreakMs: 15_000,
+  minCommitConfidence: 0.55,
 };
 
 export const DEFAULT_PRIVACY: PrivacySettings = {

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SimulatorBadge } from "./simulator-badge";
 import { PrivacyBadge } from "./privacy-badge";
+import { PublicationBadge } from "./publication-badge";
 
 const LINKS = [
   { href: "/", label: "Live Dashboard" },
@@ -33,6 +34,7 @@ export function AppNav() {
           </span>
           <SimulatorBadge />
           <PrivacyBadge />
+          <PublicationBadge />
         </div>
         <nav aria-label="Main" className="flex flex-wrap gap-1">
           {LINKS.map((l) => {

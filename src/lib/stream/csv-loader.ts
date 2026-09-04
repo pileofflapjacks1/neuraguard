@@ -5,6 +5,7 @@
 
 import type { IntentClass, IntentionSample } from "@/lib/types";
 import { INTENT_CLASSES } from "@/lib/types";
+import { withDraftPublication } from "@/lib/utils";
 
 const CLASS_SET = new Set<string>(INTENT_CLASSES);
 
@@ -36,15 +37,17 @@ export function parseIntentionCsv(text: string): IntentionSample[] {
       continue;
     }
     if (!CLASS_SET.has(intentClass)) continue;
-    samples.push({
-      t,
-      vx,
-      vy,
-      clickProb,
-      intentClass,
-      confidence,
-      meta: { source: "csv" },
-    });
+    samples.push(
+      withDraftPublication({
+        t,
+        vx,
+        vy,
+        clickProb,
+        intentClass,
+        confidence,
+        meta: { source: "csv" },
+      }),
+    );
   }
   return samples;
 }

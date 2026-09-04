@@ -8,6 +8,7 @@
  */
 
 import type { IntentionSample } from "@/lib/types";
+import { withDraftPublication } from "@/lib/utils";
 import { SyntheticStream } from "./synthetic";
 
 export type MockWsStatus = "idle" | "connecting" | "open" | "closed" | "error";
@@ -31,7 +32,7 @@ export function parseIntentionFrame(raw: string): IntentionSample | null {
 
     // Full sample shape
     if (typeof msg.vx === "number" && typeof msg.vy === "number") {
-      return {
+      return withDraftPublication({
         t,
         vx: msg.vx,
         vy: msg.vy,
@@ -45,12 +46,12 @@ export function parseIntentionFrame(raw: string): IntentionSample | null {
         confidence:
           typeof msg.confidence === "number" ? msg.confidence : 0.7,
         meta: { source: "websocket" },
-      };
+      });
     }
 
     // velocity_2d suite event
     if (msg.type === "velocity_2d") {
-      return {
+      return withDraftPublication({
         t,
         vx: Number(msg.vx ?? 0),
         vy: Number(msg.vy ?? 0),
@@ -58,12 +59,12 @@ export function parseIntentionFrame(raw: string): IntentionSample | null {
         intentClass: "pointer",
         confidence: 0.8,
         meta: { source: "websocket", suite: "velocity_2d" },
-      };
+      });
     }
 
     // class_label suite event
     if (msg.type === "class_label" && typeof msg.label === "string") {
-      return {
+      return withDraftPublication({
         t,
         vx: 0,
         vy: 0,
@@ -71,7 +72,7 @@ export function parseIntentionFrame(raw: string): IntentionSample | null {
         intentClass: mapLabel(msg.label),
         confidence: typeof msg.confidence === "number" ? msg.confidence : 0.7,
         meta: { source: "websocket", suite: "class_label" },
-      };
+      });
     }
 
     return null;
