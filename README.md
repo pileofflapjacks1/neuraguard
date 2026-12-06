@@ -1,6 +1,6 @@
 # NeuraGuard
 
-**MVP 0.4.0** — continuous **neural-state firewall** with a **privacy airlock** and **commit / authorship gate** (draft → committed; only committed leaves outbound sinks).
+**MVP 0.5.0** — continuous **neural-state firewall** with a **privacy airlock** and **commit / authorship gate** (draft → committed; only committed leaves outbound sinks; eligibility fixed at capture time). Fail-closed invariants are property-tested on every push.
 
 Also known in research notes as **MindGuard**.
 

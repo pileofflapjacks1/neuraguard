@@ -25,6 +25,12 @@
 - [x] Export redaction keyed on capture-time privacy; log `intentClass` redacted
 - [x] Store invariant tests (fast-check) + GitHub Actions CI
 
+## Ship 0.5.0
+
+- [x] Commit + push
+- [x] Redeploy Vercel (auto from main)
+- [x] Re-seed Beach version/description (covers skipped 0.4.0 re-seed)
+
 ## Next (privacy roadmap)
 
 - [ ] Encrypted local private vault (Web Crypto)

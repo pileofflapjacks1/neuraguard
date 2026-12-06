@@ -8,7 +8,7 @@
 |-------|--------|
 | **Slug** | `neuraguard` |
 | **Title** | NeuraGuard |
-| **Version** | `0.3.0` |
+| **Version** | `0.5.0` |
 | **Category** | `research_utility` |
 | **Featured** | yes |
 | **Collection** | `col-neura-suite` |
@@ -36,7 +36,7 @@
 
 ## Short description (catalog card)
 
-> Continuous neural-state firewall for intention streams: privacy airlock (fail-closed private classes), fatigue manager, adaptive throttle, anomaly pause, online drift adaptation. Simulator-first MindGuard. Not implant software. Not a medical device. Not affiliated with Neuralink.
+> Continuous neural-state firewall for intention streams: privacy airlock (fail-closed private classes), commit/authorship gate, fatigue manager, adaptive throttle, anomaly pause, online drift adaptation. Simulator-first MindGuard. Not implant software. Not a medical device. Not affiliated with Neuralink.
 
 ---
 
@@ -86,7 +86,7 @@ Computer-side web app only. Not implant software. Not a medical device (not SaMD
 
 ## Tags
 
-`typescript` `nextjs` `research` `intent-v1` `web` `neura-suite` `neuraguard` `mindguard` `simulator` `fatigue` `privacy` `firewall` `agency` `anomaly` `showcase` `mvp` `a11y`
+`typescript` `nextjs` `research` `intent-v1` `web` `neura-suite` `neuraguard` `mindguard` `simulator` `fatigue` `privacy` `firewall` `agency` `anomaly` `showcase` `mvp` `a11y` `commit-gate` `property-tested`
 
 ---
 
