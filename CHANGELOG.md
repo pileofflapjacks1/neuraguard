@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fail-closed hardening + store invariants + CI
+
+- **Capture-time commit gate** — every sample is stamped with `capture` (airlock mode, session lock, private, passed gate) at ingest. A draft that arrived sealed, locked, private-while-not-unlocked, or blocked on the gated stream can **never** be committed, even after a later unlock. Inbound `publication` / `capture` fields are ignored.
+- **Fix: suite bus leak** — `commitDraft` forwarded to the Neurabridge stub even while SEALED / Public-only. Forwarding now requires `sinkAllowed("suite_bus")`; blocked forwards count as sink blocks in the privacy audit.
+- **Fix: export redaction leak** — a sample private at capture stays redacted after its class is removed from the private set.
+- **Fix: log export leak** — redacted exports drop the `intentClass` field on private log entries (previously only message text was scrubbed).
+- **Store invariant tests** (`src/lib/store.test.ts`) — regression cases plus a fast-check property test driving random ingest / mode / unlock / lock / toggle / commit / discard / timer sequences, asserting fail-closed invariants after every step and that the commit + forward paths are actually exercised.
+- **CI** — GitHub Actions runs lint, typecheck, tests, and build on push to `main` and on PRs.
+
 ## 0.4.0 — 2026-08-09
 
 ### Commit gate + authorship log

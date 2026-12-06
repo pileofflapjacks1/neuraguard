@@ -269,6 +269,42 @@ export function decidePublication(
   };
 }
 
+/**
+ * Capture-time commit check (0.5+). A draft may be committed only if it was
+ * eligible when it arrived — the current gate is checked separately by the
+ * caller. Missing capture context → refuse (fail closed).
+ */
+export function decideCaptureCommit(
+  sample: Pick<IntentionSample, "capture">,
+): { allow: boolean; reason: string } {
+  const c = sample.capture;
+  if (!c) {
+    return {
+      allow: false,
+      reason: "No capture context — cannot prove draft was eligible at ingest",
+    };
+  }
+  if (c.sessionLocked) {
+    return {
+      allow: false,
+      reason: "Captured while session locked — draft stays sealed permanently",
+    };
+  }
+  if (c.isPrivate && c.privacyMode !== "unlocked") {
+    return {
+      allow: false,
+      reason: `Private class captured while ${c.privacyMode} — unlocking later does not release it`,
+    };
+  }
+  if (!c.passedGate) {
+    return {
+      allow: false,
+      reason: "Draft was blocked on the gated stream at ingest (airlock/policy)",
+    };
+  }
+  return { allow: true, reason: "Eligible at capture time" };
+}
+
 /** Combined airlock + commit gate for a specific sink. */
 export function canSendToSink(
   sample: IntentionSample,
@@ -330,7 +366,14 @@ export function redactLogEntry(
       }
     }
   }
-  return { ...entry, message, data };
+  const intentClass =
+    entry.intentClass && isPrivateClass(entry.intentClass, privacy.privateClasses)
+      ? undefined
+      : entry.intentClass;
+  if (intentClass !== entry.intentClass) {
+    message = message.includes("REDACTED") ? message : `${message} [class REDACTED]`;
+  }
+  return { ...entry, message, data, intentClass };
 }
 
 export function redactSampleForExport(
@@ -338,7 +381,11 @@ export function redactSampleForExport(
   privacy: PrivacySettings,
 ): IntentionSample | null {
   const mode = resolvePrivacyMode(privacy);
-  const priv = isPrivateClass(sample.intentClass, privacy.privateClasses);
+  // Private at capture stays private: removing a class from the private set
+  // later must not un-redact samples captured while it was private.
+  const priv =
+    sample.capture?.isPrivate === true ||
+    isPrivateClass(sample.intentClass, privacy.privateClasses);
   if (priv && (mode !== "unlocked" || privacy.alwaysRedactExports)) {
     if (privacy.dropPrivateOnExport) return null;
     return {

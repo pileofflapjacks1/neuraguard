@@ -21,6 +21,22 @@ export type PublicationState = "draft" | "suggested" | "committed";
 
 export type CommitSource = "explicit_confirm" | "unlock_ceremony" | "none";
 
+/**
+ * Gate context stamped on every sample at ingest (0.5+).
+ * A draft is only committable if it passed the gate *when it arrived* —
+ * unlocking later never retroactively releases a sealed/locked draft.
+ */
+export interface CaptureContext {
+  /** Resolved airlock mode at ingest */
+  privacyMode: PrivacyMode;
+  /** Session / auth lock at ingest */
+  sessionLocked: boolean;
+  /** Sample class was in privateClasses at ingest */
+  isPrivate: boolean;
+  /** Sample passed airlock + policy (allowClass) on the gated stream */
+  passedGate: boolean;
+}
+
 /** Sink decision recorded on authorship / privacy log entries. */
 export type SinkDecision =
   | "blocked"
@@ -50,6 +66,8 @@ export interface IntentionSample {
   publication: PublicationState;
   committedAt?: number;
   commitSource?: CommitSource;
+  /** Gate context at ingest — set by the store, never trusted from input */
+  capture?: CaptureContext;
   /** Optional free-form metadata for research adapters */
   meta?: Record<string, number | string | boolean>;
 }

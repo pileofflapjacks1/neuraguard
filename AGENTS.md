@@ -50,8 +50,13 @@ neurabeach-manifest.json
 npm install
 npm run dev
 npm test
+npm run typecheck
 npm run build
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint → typecheck → test → build on push/PR.
+`src/lib/store.test.ts` holds the fail-closed invariants — any new outbound sink
+(vault, Neurabridge soft-link, Shell channel) should be added to its checks.
 
 ## Commits
 

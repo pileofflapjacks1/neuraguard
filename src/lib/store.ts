@@ -49,6 +49,9 @@ import {
   recordBlock,
   recordExportRedaction,
   recordSinkBlock,
+  decideCaptureCommit,
+  resolvePrivacyMode,
+  sinkAllowed,
   type PrivacyAudit,
   type PrivacyMode,
 } from "@/lib/privacy/airlock";
@@ -255,14 +258,17 @@ export const useGuardStore = create<GuardStore>((set, get) => {
     ingestSample: (raw) => {
       const s = get();
       // Fail closed: every inbound sample is a draft until explicit commit
-      const sample = withDraftPublication({
+      const draft = withDraftPublication({
         ...raw,
         publication: "draft",
         commitSource: "none",
         committedAt: undefined,
+        capture: undefined, // never trust inbound capture context
       });
-      const samples = [...s._samples, sample].slice(-MAX_SAMPLES);
-      const features = extractFeatures(samples, sample.t);
+      const features = extractFeatures(
+        [...s._samples, draft].slice(-MAX_SAMPLES),
+        draft.t,
+      );
       const { state, internal } = estimateState(
         features,
         s._estimator,
@@ -282,19 +288,28 @@ export const useGuardStore = create<GuardStore>((set, get) => {
       );
 
       // Privacy airlock (fail-closed) then policy allowClass
-      const airlock = decideAirlock(
-        sample,
-        s.privacy,
-        policyResult.engine.sessionLocked || s.auth.locked,
-      );
+      const lockedAtIngest = sessionLocked || policyResult.engine.sessionLocked;
+      const airlock = decideAirlock(draft, s.privacy, lockedAtIngest);
       const pub = decidePublication(
-        sample,
+        draft,
         s.privacy,
-        sessionLocked || policyResult.engine.sessionLocked,
+        lockedAtIngest,
         s.thresholds,
       );
       const allowed =
-        airlock.allow && policyResult.allowClass(sample.intentClass);
+        airlock.allow && policyResult.allowClass(draft.intentClass);
+
+      // Stamp capture-time gate context — commit later requires it to pass
+      const sample: IntentionSample = {
+        ...draft,
+        capture: {
+          privacyMode: resolvePrivacyMode(s.privacy),
+          sessionLocked: lockedAtIngest,
+          isPrivate: airlock.isPrivate,
+          passedGate: allowed,
+        },
+      };
+      const samples = [...s._samples, sample].slice(-MAX_SAMPLES);
       const throttled = applyBandwidth(
         sample.vx,
         sample.vy,
@@ -411,7 +426,7 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         lastAirlockReason: airlock.allow ? null : airlock.reason,
         lastPublication,
         lastPublicationReason,
-        lastCommitEligible: pub.canCommit && airlock.allow,
+        lastCommitEligible: pub.canCommit && allowed,
         features,
         state,
         bandwidth: policyResult.bandwidth,
@@ -878,10 +893,16 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         sessionLocked,
         s.thresholds,
       );
-      if (!airlock.allow || !pub.canCommit) {
+      const atCapture = decideCaptureCommit(sample);
+      if (!airlock.allow || !pub.canCommit || !atCapture.allow) {
+        const refusal = !atCapture.allow
+          ? atCapture.reason
+          : !airlock.allow
+            ? airlock.reason
+            : pub.reason;
         get().pushLog({
           kind: "commit",
-          message: `Commit refused — ${!airlock.allow ? airlock.reason : pub.reason}`,
+          message: `Commit refused — ${refusal}`,
           publication: "draft",
           sinkDecision: "blocked",
           intentClass: sample.intentClass,
@@ -890,7 +911,7 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         });
         set({
           lastPublication: "blocked",
-          lastPublicationReason: !airlock.allow ? airlock.reason : pub.reason,
+          lastPublicationReason: refusal,
           lastCommitEligible: false,
         });
         return false;
@@ -904,7 +925,14 @@ export const useGuardStore = create<GuardStore>((set, get) => {
       };
       const samples = [...s._samples];
       if (idx >= 0) samples[idx] = committed;
-      const forwarded = forwardCommittedSample(committed);
+      // Suite bus is an outbound sink: sealed / public_only block it
+      const busCheck = sinkAllowed("suite_bus", s.privacy, committed.publication);
+      const forwarded = busCheck.allow
+        ? forwardCommittedSample(committed)
+        : null;
+      if (!busCheck.allow) {
+        set({ privacyAudit: recordSinkBlock(get().privacyAudit, busCheck.reason) });
+      }
       set({
         _samples: samples,
         lastSample: committed,
@@ -915,7 +943,7 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         lastPublication: "committed",
         lastPublicationReason: "Explicit commit — outbound sinks may receive",
         lastCommitEligible: false,
-        lastForwardedSample: forwarded,
+        lastForwardedSample: forwarded ?? s.lastForwardedSample,
         committedSamples: [...s.committedSamples, committed].slice(-200),
       });
       get().pushLog({
@@ -932,7 +960,7 @@ export const useGuardStore = create<GuardStore>((set, get) => {
         kind: "authorship",
         message: forwarded
           ? "Forwarded committed sample to suite stub (sim)."
-          : "Commit recorded; stub forward skipped.",
+          : `Commit recorded locally; suite forward skipped — ${busCheck.reason}`,
         publication: "committed",
         sinkDecision: forwarded ? "suite_bus" : "blocked",
         sampleId: committed.id,

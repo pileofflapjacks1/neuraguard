@@ -152,7 +152,7 @@ Suite soft-compat: map `velocity_2d` / `class_label` via `src/lib/adapter/neurab
 - Tailwind CSS 4  
 - Zustand  
 - Recharts  
-- Vitest (unit tests for estimator + policy)
+- Vitest + fast-check (unit tests + property-based fail-closed store invariants)
 
 Deployable on Vercel as a standard Next app. Demo runs fully client-side.
 

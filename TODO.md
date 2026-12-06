@@ -18,6 +18,13 @@
 - [x] Redeploy Vercel
 - [x] Re-seed Beach version/description
 
+## Done (fail-closed hardening)
+
+- [x] Capture-time commit gate (no retroactive release on unlock)
+- [x] Suite-bus forward respects sealed / public-only
+- [x] Export redaction keyed on capture-time privacy; log `intentClass` redacted
+- [x] Store invariant tests (fast-check) + GitHub Actions CI
+
 ## Next (privacy roadmap)
 
 - [ ] Encrypted local private vault (Web Crypto)
